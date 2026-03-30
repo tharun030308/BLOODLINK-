@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BloodLink</title>
+
+<style>
+
+body{
+margin:0;
+font-family:Arial,Helvetica,sans-serif;
+background:#0b0b0b;
+color:white;
+}
+
+.container{
+max-width:1100px;
+margin:auto;
+padding:20px;
+display:none;
+}
+
+.header{
+display:flex;
+justify-content:space-between;
+align-items:center;
+flex-wrap:wrap;
+}
+
+.logo{
+font-size:26px;
+font-weight:bold;
+color:#ffcc00;
+}
+
+.grid{
+display:grid;
+grid-template-columns:repeat(auto-fit,minmax(260px,1fr));
+gap:20px;
+margin-top:20px;
+}
+
+.card{
+background:#151515;
+padding:20px;
+border-radius:14px;
+}
+
+.card h3{
+margin-top:0;
+color:#ffcc00;
+}
+
+.btn{
+padding:12px;
+border:none;
+border-radius:10px;
+background:#ffcc00;
+font-weight:bold;
+cursor:pointer;
+width:100%;
+margin-top:10px;
+}
+
+.request{
+background:#1f1f1f;
+padding:12px;
+border-radius:10px;
+margin-top:10px;
+}
+
+.status{
+margin-top:10px;
+padding:10px;
+background:#222;
+border-radius:8px;
+}
+
+input,select{
+width:100%;
+padding:10px;
+margin-top:8px;
+border-radius:8px;
+border:none;
+background:#222;
+color:white;
+}
+
+/* Modal */
+
+.modal{
+position:fixed;
+top:0;
+left:0;
+width:100%;
+height:100%;
+background:#000;
+display:flex;
+justify-content:center;
+align-items:center;
+z-index:10;
+}
+
+.modalBox{
+background:#151515;
+padding:40px;
+border-radius:20px;
+text-align:center;
+width:280px;
+}
+
+.roleBtn{
+padding:14px;
+background:#ffcc00;
+border:none;
+border-radius:12px;
+width:100%;
+margin-top:15px;
+font-weight:bold;
+cursor:pointer;
+}
+.leaflet-container{
+z-index:1;
+}
+</style>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+
+<body>
+
+
+<!-- DONOR UI -->
+
+<div class="container" id="donorUI" style="display: block;">
+<div class="card">
+<h3>Live Location</h3>
+<div id="map" style="height:300px;border-radius:12px"></div>
+</div>
+<div class="header">
+<div class="logo">🩸 BloodLink Donor</div>
+</div>
+
+<div class="grid">
+
+<div class="card">
+<h3>Emergency</h3>
+<button class="btn" onclick="openRequestModal()">Broadcast Emergency</button>
+</div>
+
+<div class="card">
+<h3>Active Requests</h3>
+<div id="activeRequests"></div>
+</div>
+<div class="card">
+<h3> Requests</h3>
+<div id="Requests"></div>
+</div>
+</div>
+
+</div>
+
+
+<div class="modal" id="requestModal" style="display:none;z-index: 999;">
+<div class="modalBox">
+
+<h3>Emergency Request</h3>
+
+<select id="reqBlood">
+<option disabled selected>Select Blood Group</option>
+<option>O+</option>
+<option>O-</option>
+<option>A+</option>
+<option>A-</option>
+<option>B+</option>
+<option>B-</option>
+<option>AB+</option>
+<option>AB-</option>
+</select>
+
+<input id="reqUnits" type="number" placeholder="Units Required">
+
+<button class="roleBtn" onclick="broadcastRequest()">Broadcast</button>
+<button class="roleBtn" onclick="closeRequestModal()">Close</button>
+
+</div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js"
+import { onSnapshot } from 
+"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"
+
+import {
+getFirestore,
+doc,
+setDoc,
+updateDoc,
+getDoc,
+collection,
+query,
+where,
+getDocs,
+deleteDoc
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBdQ997eEroFi4XkpC4FwhcqQ24TUeVGYc",
+  authDomain: "blooddonation-ff20a.firebaseapp.com",
+  projectId: "blooddonation-ff20a",
+  storageBucket: "blooddonation-ff20a.firebasestorage.app",
+  messagingSenderId: "822756223642",
+  appId: "1:822756223642:web:e7daa3e47223c826c4cd23",
+  measurementId: "G-2SMP348MLX"
+};
+
+// Initialize Firebase
+
+const app = initializeApp(firebaseConfig)
+const db = getFirestore(app)
+const params = new URLSearchParams(window.location.search)
+const uid = params.get("uid")
+let currentUserRole = "donor"
+let currentUserId = uid
+if(!currentUserId){
+alert("UID missing in URL")
+}
+
+function startLocationUpdater(){
+
+setInterval(()=>{
+
+navigator.geolocation.getCurrentPosition(async pos=>{
+
+let lat = pos.coords.latitude
+let lng = pos.coords.longitude
+
+let col = "donors" 
+await updateDoc(
+doc(db,col,currentUserId),
+{
+location:{
+lat:lat,
+lng:lng,
+updatedAt:Date.now()
+}
+}
+)
+
+})
+
+},5000)
+
+}
+startLocationUpdater()
+
+window.startLocationUpdater=startLocationUpdater
+
+
+let map
+let donorMarker
+let hospitalMarker
+let circle
+let routeLine
+let radius = 2000
+
+let radiusCircle
+let donorLat
+let donorLng
+
+
+function initdonorMap(lat,lng){
+
+map = L.map('map').setView([lat,lng],15)
+donorLat = lat
+donorLng = lng
+L.tileLayer(
+'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+).addTo(map)
+donorMarker = L.marker([lat,lng]).addTo(map)
+.bindPopup("Hospital Location")
+.openPopup()
+
+// allow click reposition
+
+map.on("click", async (e)=>{
+
+let newLat = e.latlng.lat
+let newLng = e.latlng.lng
+
+donorLat = newLat
+donorLng = newLng
+
+donorMarker.setLatLng([newLat,newLng])
+
+await updateDoc(
+doc(db,"donors",currentUserId),
+{
+location:{
+lat:newLat,
+lng:newLng,
+updatedAt:Date.now()
+}
+}
+)
+
+})
+}
+navigator.geolocation.getCurrentPosition(async pos=>{
+
+let lat = pos.coords.latitude
+let lng = pos.coords.longitude
+
+initdonorMap(lat,lng)
+
+// save initial location
+
+await updateDoc(
+doc(db,"donors",currentUserId),
+{
+location:{
+lat,
+lng,
+updatedAt:Date.now()
+}
+}
+)
+
+startLocationUpdater()
+
+})
+
+
+async function startRadiusExpansion(requestId){
+
+setInterval(async ()=>{
+
+let ref = doc(db,"requests",requestId)
+
+let snap = await getDoc(ref)
+if(!snap.exists()) return
+
+let data = snap.data()
+
+if(data.status==="matched") return
+
+let newRadius = data.radius + 2000
+await updateDoc(ref,{radius:newRadius})
+
+if(radiusCircle){
+radiusCircle.setRadius(newRadius)
+}
+
+},5000)
+
+}
+
+
+function listenActiveRequests(){
+
+const q = query(
+collection(db,"requests"),
+where("hospitalId","==",currentUserId)
+)
+
+onSnapshot(q,(snap)=>{
+
+let div = document.getElementById("activeRequests")
+
+if(snap.empty){
+div.innerHTML="No active requests"
+return
+}
+
+div.innerHTML=""
+
+snap.forEach(docSnap=>{
+
+let r = docSnap.data()
+
+div.innerHTML += `
+<div class="request">
+<b>${r.bloodGroup}</b> • ${r.units} Units<br>
+Radius: ${(r.radius/1000)} km<br>
+Status: ${r.status}<br>
+<button class="btn" onclick="cancelRequest('${docSnap.id}')">Cancel</button>
+</div>
+`
+
+})
+
+})
+
+}
+listenActiveRequests()
+async function cancelRequest(id){
+
+await deleteDoc(
+doc(db,"requests",id)
+)
+
+
+}
+
+window.cancelRequest = cancelRequest
+window.deleteDoc = deleteDoc
+
+function listenRequests(){
+
+onSnapshot(collection(db,"requests"),snap=>{
+
+let div = document.getElementById("activeRequests")
+div.innerHTML=""
+
+if(snap.empty){
+div.innerHTML="No requests nearby"
+return
+}
+
+snap.forEach(docSnap=>{
+
+let r = docSnap.data()
+
+if(r.status!=="searching") return
+
+let donorPos = donorMarker.getLatLng()
+
+let dist = getDistance(
+donorPos.lat,
+donorPos.lng,
+r.lat,
+r.lng
+)
+
+if(dist*1000 <= r.radius){
+
+renderRequestOnMap(r)
+renderRequestCard(docSnap.id,r)
+
+}
+
+})
+
+})
+
+}
+
+function renderRequestCard(id,r){c
+
+let div=document.getElementById("activeRequests")
+
+div.innerHTML += `
+<div class="request">
+<b>${r.bloodGroup}</b> • ${r.units} Units<br>
+Radius ${(r.radius/1000)} km<br>
+<button class="btn" onclick="acceptRequest('${id}')">Accept</button>
+</div>
+`
+
+}
+window.acceptRequest = acceptRequest
+
+let requestMarker
+let requestCircle
+
+function renderRequestOnMap(r){
+
+if(requestMarker) map.removeLayer(requestMarker)
+if(requestCircle) map.removeLayer(requestCircle)
+
+requestMarker = L.marker([r.lat,r.lng])
+.addTo(map)
+.bindPopup("Emergency Request")
+.openPopup()
+
+requestCircle = L.circle(
+[r.lat,r.lng],
+{
+radius:r.radius,
+color:"#ffcc00",
+fillOpacity:0.1
+}).addTo(map)
+
+}
+
+function openRequestModal(){
+document.getElementById("requestModal").style.display="flex"
+}
+
+function closeRequestModal(){
+document.getElementById("requestModal").style.display="none"
+}
+
+window.openRequestModal=openRequestModal
+window.closeRequestModal=closeRequestModal
+window.broadcastRequest=broadcastRequest
+async function broadcastRequest(){
+
+let bloodGroup = document.getElementById("reqBlood").value
+let units = parseInt(document.getElementById("reqUnits").value)
+
+if(!bloodGroup || !units){
+alert("Fill all fields")
+return
+}
+
+// ⭐ ensure location exists
+
+if(!donorLat || !donorLng){
+
+if(donorMarker){
+
+let pos = donorMarker.getLatLng()
+donorLat = pos.lat
+donorLng = pos.lng
+
+}else{
+
+alert("Hospital location not ready yet")
+return
+
+}
+
+}
+
+let requestId = "req_"+Date.now()
+
+await setDoc(
+doc(db,"requests",requestId),
+{
+hospitalId:uid,
+bloodGroup,
+units,
+lat:donorLat,
+lng:donorLng,
+radius:2000,
+status:"searching",
+createdAt:Date.now()
+}
+)
+let newRequest = {
+    lat: donorLat,
+    lng: donorLng,
+    radius: 2000
+}
+renderRequestOnMap(newRequest)
+startRadiusExpansion(requestId)
+closeRequestModal()
+
+}
+onSnapshot(collection(db,"requests"),snap=>{
+
+let div = document.getElementById("Requests")
+div.innerHTML=""
+
+snap.forEach(docSnap=>{
+
+let r = docSnap.data()
+
+if(r.hospitalId === currentUserId) return
+if(r.status !== "searching") return
+if(!donorMarker) return
+
+let donorPos = donorMarker.getLatLng()
+
+let dist = getDistance(
+donorPos.lat,
+donorPos.lng,
+r.lat,
+r.lng
+)
+
+// 🔥 FILTER HERE
+if(dist * 1000 > r.radius) return
+
+div.innerHTML += `
+<div class="request">
+<b>${r.bloodGroup}</b> • ${r.units} Units<br>
+Distance: ${dist.toFixed(2)} km<br>
+<button class="btn" onclick="acceptRequest('${docSnap.id}')">Accept</button>
+</div>
+`
+
+})
+
+})
+function getDistance(lat1, lon1, lat2, lon2){
+
+let R = 6371
+
+let dLat = (lat2 - lat1) * Math.PI/180
+let dLon = (lon2 - lon1) * Math.PI/180
+
+let a =
+Math.sin(dLat/2) * Math.sin(dLat/2) +
+Math.cos(lat1 * Math.PI/180) *
+Math.cos(lat2 * Math.PI/180) *
+Math.sin(dLon/2) * Math.sin(dLon/2)
+
+let c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a))
+
+return R * c
+
+}
+async function acceptRequest(id){
+
+let phone = prompt("Enter your phone number")
+
+if(!phone) return
+
+await updateDoc(
+doc(db,"requests",id),
+{
+status:"matched",
+donorId: currentUserId,
+contact: phone
+}
+)
+
+alert("Contact shared")
+
+}
+
+onSnapshot(collection(db,"requests"),snap=>{
+
+snap.forEach(docSnap=>{
+
+let r = docSnap.data()
+if(r.hospitalId !== currentUserId) return
+
+if(r.status === "matched"){
+
+alert(`Donor Contact: ${r.contact}`)
+
+}
+
+})
+
+})
+
+onSnapshot(collection(db,"requests"),snap=>{
+
+snap.forEach(docSnap=>{
+
+let r = docSnap.data()
+
+if(r.hospitalId !== currentUserId) return
+
+if(r.status === "matched" && r.contact){
+
+document.getElementById("activeRequests").innerHTML += `
+<div class="request">
+Matched Donor 📞 ${r.contact}
+</div>
+`
+
+}
+
+})
+
+})
+</script>
+</body>
+</html>
